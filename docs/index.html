@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patient-Journey AI Agent — Synthetic Demo</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; line-height: 1.5; }
+  h1 { font-size: 1.5rem; } h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+  textarea { width: 100%; min-height: 70px; padding: .6rem; font-size: 1rem; box-sizing: border-box; }
+  button { padding: .6rem 1.1rem; font-size: 1rem; cursor: pointer; margin: .3rem .3rem .3rem 0; }
+  .example { background: #f0f0f0; border: 1px solid #ccc; }
+  .card { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; margin-top: 1rem; background: #fafafa; }
+  .badge { display: inline-block; padding: .2rem .6rem; border-radius: 999px; color: #fff; font-weight: 600; }
+  .emergency { background: #b91c1c; } .urgent { background: #b45309; } .routine { background: #15803d; }
+  pre { background: #fff; border: 1px solid #ddd; padding: .8rem; overflow-x: auto; white-space: pre-wrap; }
+  .warn { background: #fff7ed; border: 1px solid #fdba74; padding: .8rem; border-radius: 8px; }
+  ul { margin: .3rem 0; }
+</style>
+</head>
+<body>
+<h1>Patient-Journey AI Agent</h1>
+<p>Demo for a fictional clinic, <strong>Green Valley Family Clinic</strong>. Type a patient
+intake message and the agent will extract intake, triage urgency, match a slot in the
+(synthetic) clinic schedule, build a pre-visit checklist and reminders, and answer clinic
+FAQs from a small knowledge base.</p>
+<div class="warn"><strong>All data is synthetic.</strong> No real patients, no real hospital,
+no real deployment. This is a portfolio demo — not a medical device. Red-flag symptoms are
+always escalated to emergency care, never booked.</div>
+
+<h2>1. Patient message</h2>
+<textarea id="msg" placeholder="e.g. I have had high fever for 3 days, morning slot please.">I have had high fever for 3 days, morning slot please.</textarea><br>
+<button onclick="runAgent()">Run agent</button>
+<button class="example" onclick="setMsg('I have severe chest pain since last night.')">Emergency example</button>
+<button class="example" onclick="setMsg('My son has a cough, I want to see Dr. Vikram Mehta.')">Child visit example</button>
+<button class="example" onclick="setMsg('I have a skin rash, I can come in the evening.')">Evening example</button>
+
+<h2>2. Clinic question (optional)</h2>
+<input id="faq" type="text" style="width:100%;padding:.6rem;font-size:1rem;box-sizing:border-box" placeholder="e.g. What are the clinic opening hours?" value="What are the clinic opening hours?">
+
+<div id="out"></div>
+
+<script>
+// ---- Synthetic data (mirrors data/*.json in the repo) ----
+const SCHEDULE = [
+  {date:"2026-12-11", day:"Friday", slots:[
+    {time:"09:00", doctor:"Dr. Ananya Rao", specialty:"General Physician"},
+    {time:"09:30", doctor:"Dr. Ananya Rao", specialty:"General Physician"},
+    {time:"10:00", doctor:"Dr. Vikram Mehta", specialty:"Paediatrics"},
+    {time:"11:00", doctor:"Dr. Sara Khan", specialty:"Dermatology"},
+    {time:"16:00", doctor:"Dr. Ananya Rao", specialty:"General Physician"},
+    {time:"17:30", doctor:"Dr. Sara Khan", specialty:"Dermatology"}]},
+  {date:"2026-12-12", day:"Saturday", slots:[
+    {time:"09:00", doctor:"Dr. Ananya Rao", specialty:"General Physician"},
+    {time:"10:30", doctor:"Dr. Vikram Mehta", specialty:"Paediatrics"},
+    {time:"11:30", doctor:"Dr. Ananya Rao", specialty:"General Physician"},
+    {time:"15:00", doctor:"Dr. Sara Khan", specialty:"Dermatology"},
+    {time:"16:30", doctor:"Dr. Vikram Mehta", specialty:"Paediatrics"}]},
+  {date:"2026-12-14", day:"Monday", slots:[
+    {time:"09:00", doctor:"Dr. Ananya Rao", specialty:"General Physician"},
+    {time:"10:00", doctor:"Dr. Sara Khan", specialty:"Dermatology"},
+    {time:"11:00", doctor:"Dr. Vikram Mehta", specialty:"Paediatrics"},
+    {time:"17:00", doctor:"Dr. Ananya Rao", specialty:"General Physician"},
+    {time:"18:00", doctor:"Dr. Sara Khan", specialty:"Dermatology"}]}
+];
+const KB = [
+  {id:"kb-01", q:"What are the clinic opening hours?", kw:["opening","hours","open","timing","when","close"], a:"Green Valley Family Clinic is open Monday to Saturday, 9:00 AM to 1:00 PM and 4:00 PM to 8:00 PM. It is closed on Sundays."},
+  {id:"kb-02", q:"What documents should I bring for my first visit?", kw:["documents","bring","first visit","id","proof","papers"], a:"For your first visit, please bring a government photo ID, your insurance card (if any), a list of medicines you currently take, and any recent lab reports."},
+  {id:"kb-03", q:"Do you accept health insurance?", kw:["insurance","cashless","claim","policy","mediclaim"], a:"Yes, the clinic accepts most major health insurance policies for consultations. Cashless facility depends on your insurer — please carry your insurance card and confirm at the front desk."},
+  {id:"kb-04", q:"How do I reschedule or cancel my appointment?", kw:["reschedule","cancel","change","postpone","appointment"], a:"You can reschedule or cancel up to 2 hours before your slot by replying to your confirmation message or calling the front desk. No fee is charged for rescheduling once."},
+  {id:"kb-05", q:"Do you offer teleconsultation / video consultation?", kw:["teleconsultation","video","online","remote","call"], a:"Yes, video consultations are available with Dr. Ananya Rao on weekdays between 4:00 PM and 6:00 PM. Book a teleconsultation slot the same way as an in-person visit."},
+  {id:"kb-06", q:"What should I bring for a child's visit?", kw:["child","kid","baby","vaccination","paediatric"], a:"For a child's visit, please bring the child's vaccination card, any growth charts, and a list of medicines or allergies. One parent or guardian must accompany the child."},
+  {id:"kb-07", q:"How do I pay? Do you accept UPI?", kw:["pay","payment","upi","card","cash","fees","charges","cost"], a:"Consultation fees can be paid by UPI, card, or cash at the front desk. The general consultation fee is Rs. 500 and a specialist consultation is Rs. 800."},
+  {id:"kb-08", q:"Where is the clinic located? Is there parking?", kw:["location","address","where","parking","reach","direction"], a:"The clinic is located at 12, Rosewood Lane, Green Valley (fictional address). Two-wheeler parking is available on site; car parking is available on the street nearby."},
+  {id:"kb-09", q:"How long does a consultation take?", kw:["long","duration","wait","time","consultation"], a:"A consultation usually takes 15 to 20 minutes. Please arrive 10 minutes before your slot so registration can be completed on time."},
+  {id:"kb-10", q:"Can I get my lab reports on WhatsApp?", kw:["lab","reports","whatsapp","results","test"], a:"Yes, lab reports are shared on WhatsApp within 24 hours of the sample being collected. You can also collect a printed copy from the front desk."}
+];
+const SYMPTOMS = {"fever":["fever","General Physician"],"temperature":["fever","General Physician"],"cough":["cough","General Physician"],"cold":["cold","General Physician"],"headache":["headache","General Physician"],"migraine":["headache","General Physician"],"sore throat":["sore throat","General Physician"],"throat pain":["sore throat","General Physician"],"stomach pain":["stomach pain","General Physician"],"stomach ache":["stomach pain","General Physician"],"vomiting":["vomiting","General Physician"],"vomit":["vomiting","General Physician"],"back pain":["back pain","General Physician"],"dizziness":["dizziness","General Physician"],"dizzy":["dizziness","General Physician"],"rash":["rash","Dermatology"],"skin rash":["rash","Dermatology"],"itching":["itching","Dermatology"],"acne":["acne","Dermatology"],"chest pain":["chest pain","General Physician"],"breathing":["breathing difficulty","General Physician"],"breathless":["breathing difficulty","General Physician"],"shortness of breath":["breathing difficulty","General Physician"]};
+const RED = ["chest pain","difficulty breathing","shortness of breath","breathless","unconscious","fainted","severe bleeding","bleeding heavily","stroke","seizure","fit"];
+const URGENT = ["high fever","fever for 3 days","fever since 3 days","vomiting","severe pain","very high fever","103","104"];
+const DAYS = {"friday":"2026-12-11","saturday":"2026-12-12","monday":"2026-12-14","today":"2026-12-11","tomorrow":"2026-12-12"};
+
+function bucket(t){ const h = parseInt(t.split(":")[0]); return h < 12 ? "morning" : h < 16 ? "afternoon" : "evening"; }
+
+function processMessage(message, faqQ){
+  const text = message.toLowerCase();
+  const symptoms = []; let specialty = null;
+  for (const [kw,[name,spec]] of Object.entries(SYMPTOMS)){
+    if (text.includes(kw) && !symptoms.includes(name)){ symptoms.push(name); specialty = specialty || spec; }
+  }
+  let timePref = text.includes("morning") ? "morning" : text.includes("afternoon") ? "afternoon" : text.includes("evening") ? "evening" : null;
+  let dayPref = null; for (const [d,dt] of Object.entries(DAYS)){ if (text.includes(d)){ dayPref = dt; break; } }
+  let doctorPref = null; for (const d of ["dr. ananya rao","dr. vikram mehta","dr. sara khan"]){ if (text.includes(d)){ doctorPref = d.replace(/\b\w/g, c => c.toUpperCase()).replace("Dr.","Dr."); break; } }
+  const isChild = ["my son","my daughter","my child","my kid","my baby"].some(w => text.includes(w));
+  const isFollow = ["follow-up","follow up","review","second visit"].some(w => text.includes(w));
+  const intake = {symptoms, specialty_hint: specialty, time_preference: timePref, day_preference: dayPref, doctor_preference: doctorPref, is_child_visit: isChild, is_follow_up: isFollow};
+
+  let triage;
+  const red = RED.find(f => text.includes(f));
+  if (red) triage = {level:"EMERGENCY", reason:`Red-flag symptom mentioned: '${red}'. Advise emergency care immediately; do not book a routine slot.`};
+  else { const urg = URGENT.find(f => text.includes(f));
+    triage = urg ? {level:"URGENT", reason:`Urgent indicator: '${urg}'. Offer the earliest same-day slot.`}
+                 : {level:"ROUTINE", reason:"No red-flag or urgent indicators found. Routine booking."}; }
+
+  let slot = null;
+  if (triage.level !== "EMERGENCY"){
+    let days = SCHEDULE;
+    if (triage.level === "URGENT") days = SCHEDULE.filter(d => d.date === "2026-12-11");
+    if (dayPref){ const p = days.filter(d => d.date === dayPref); if (p.length) days = p; }
+    const cands = [];
+    days.forEach(d => d.slots.forEach(s => cands.push({day:d, slot:s})));
+    const score = c => { let s = 0;
+      if (timePref && bucket(c.slot.time) === timePref) s += 3;
+      if (doctorPref && c.slot.doctor === doctorPref) s += 3;
+      if (specialty && c.slot.specialty === specialty) s += 2;
+      return s; };
+    const best = cands.reduce((a,b) => score(b) > score(a) ? b : a, cands[0]);
+    if (best) slot = {date: best.day.date, day: best.day.day, time: best.slot.time, doctor: best.slot.doctor, specialty: best.slot.specialty};
+  }
+
+  const checklist = [];
+  if (slot){
+    checklist.push("Arrive 10 minutes before your slot for registration.");
+    if (isChild) checklist.push("Bring the child's vaccination card.","Bring any growth charts and a list of medicines or allergies.","One parent or guardian must accompany the child.");
+    else if (isFollow) checklist.push("Bring your previous reports and prescriptions.","Bring the list of medicines you are currently taking.");
+    else checklist.push("Bring a government photo ID.","Bring your insurance card (if any).","Bring a list of medicines you currently take.","Bring any recent lab reports.");
+    if (symptoms.includes("fever")) checklist.push("Note down your temperature readings from the last 2 days, if any.");
+  }
+  const reminders = slot ? [
+    `Reminder (24h before): Your appointment at Green Valley Family Clinic is tomorrow — ${slot.day}, ${slot.date} at ${slot.time} with ${slot.doctor}. Please reply YES to confirm.`,
+    `Reminder (2h before): Your appointment is in 2 hours — ${slot.day}, ${slot.date} at ${slot.time} with ${slot.doctor}. Please arrive 10 minutes early.`] : [];
+
+  let faq = null;
+  if (faqQ && faqQ.trim()){
+    const STOP = new Set(["what","is","the","for","do","you","i","my","can","how","are","a","an","and","or","of","to","in","on","it","me","we","us","your","please","there","here","with","by","at","from","any","if","should","would","could","get","have","has","be","been","am"]);
+    const q = faqQ.toLowerCase(); const qt = new Set((q.match(/[a-z]+/g) || []).filter(t => !STOP.has(t)));
+    let best = null, bestScore = 0;
+    KB.forEach(e => {
+      const et = new Set([...(e.q.toLowerCase().match(/[a-z]+/g) || []), ...e.kw].filter(t => !STOP.has(t)));
+      let s = [...qt].filter(t => et.has(t)).length;
+      e.kw.forEach(k => { if (q.includes(k)) s += 2; });
+      if (s > bestScore){ bestScore = s; best = e; }
+    });
+    faq = best && bestScore >= 2 ? {answered:true, entry_id: best.id, answer: best.a}
+      : {answered:false, entry_id:null, answer:"I don't have that information in the clinic guide. Please call the front desk and they will help you."};
+  }
+  return {intake, triage, slot, checklist, reminders, faq};
+}
+
+function setMsg(t){ document.getElementById("msg").value = t; runAgent(); }
+function esc(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;"); }
+function runAgent(){
+  const r = processMessage(document.getElementById("msg").value, document.getElementById("faq").value);
+  const cls = r.triage.level === "EMERGENCY" ? "emergency" : r.triage.level === "URGENT" ? "urgent" : "routine";
+  let h = `<div class="card"><h2>Result</h2>
+    <p><strong>Triage:</strong> <span class="badge ${cls}">${r.triage.level}</span> — ${esc(r.triage.reason)}</p>
+    <p><strong>Intake (structured):</strong></p><pre>${esc(JSON.stringify(r.intake, null, 2))}</pre>`;
+  if (r.slot) h += `<p><strong>Matched slot:</strong> ${r.slot.day}, ${r.slot.date} at ${r.slot.time} — ${r.slot.doctor} (${r.slot.specialty})</p>`;
+  else h += `<p><strong>Matched slot:</strong> none — ${r.triage.level === "EMERGENCY" ? "emergency cases are not booked; seek emergency care." : "no slot available."}</p>`;
+  if (r.checklist.length) h += `<p><strong>Pre-visit checklist:</strong></p><ul>${r.checklist.map(c => `<li>${esc(c)}</li>`).join("")}</ul>`;
+  if (r.reminders.length) h += `<p><strong>Reminders:</strong></p><ul>${r.reminders.map(c => `<li>${esc(c)}</li>`).join("")}</ul>`;
+  if (r.faq) h += `<p><strong>FAQ answer${r.faq.answered ? " (" + r.faq.entry_id + ")" : " (not in knowledge base — abstained)"}:</strong> ${esc(r.faq.answer)}</p>`;
+  h += `<p style="color:#666;font-size:.9rem">Demo on synthetic data only. Not a medical device.</p></div>`;
+  document.getElementById("out").innerHTML = h;
+}
+runAgent();
+</script>
+</body>
+</html>
